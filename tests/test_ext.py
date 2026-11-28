@@ -623,6 +623,141 @@ class TestNewstyleInternationalization:
         assert tmpl.render(LANGUAGE="de", apples=5) == "5 Apples"
 
 
+class TestBraceFormatInternationalization:
+    def test_oldstyle_trans_brace_format(self):
+        env = Environment(extensions=["jinja2.ext.i18n"])
+        env.policies["ext.i18n.brace_format"] = True
+        env.install_null_translations(newstyle=False)
+
+        t_novars = env.from_string("{% trans %}Hello {world} 100%{% endtrans %}")
+        assert t_novars.render() == "Hello {world} 100%"
+
+        t_vars = env.from_string(
+            "{% trans name=user %}Hello {lit} {{ name }} 100%{% endtrans %}"
+        )
+        assert t_vars.render(user="Alice") == "Hello {lit} Alice 100%"
+
+        t_explicit = env.from_string('{% trans foo="42" %}Literal {foo}{% endtrans %}')
+        assert t_explicit.render() == "Literal {foo}"
+
+        t_plural = env.from_string(
+            "{% trans count %}{{ count }} item{% pluralize %}"
+            "{{ count }} items{% endtrans %}"
+        )
+        assert t_plural.render(count=1) == "1 item"
+        assert t_plural.render(count=3) == "3 items"
+
+    def test_oldstyle_autoescape_brace_format(self):
+        env = Environment(autoescape=True, extensions=["jinja2.ext.i18n"])
+        env.policies["ext.i18n.brace_format"] = True
+        env.install_gettext_callables(
+            lambda s: f"<strong>{s}</strong>",
+            lambda s, p, n: s if n == 1 else p,
+            newstyle=False,
+        )
+        tmpl = env.from_string("{% trans name=user %}Hi {lit} {{ name }}{% endtrans %}")
+        assert (
+            tmpl.render(user="<script>") == "<strong>Hi {lit} &lt;script&gt;</strong>"
+        )
+
+    def test_newstyle_trans_brace_format(self):
+        env = Environment(autoescape=True, extensions=["jinja2.ext.i18n"])
+        env.policies["ext.i18n.brace_format"] = True
+        env.install_gettext_callables(
+            lambda s: f"<em>{s}</em>",
+            lambda s, p, n: f"<em>{s if n == 1 else p}</em>",
+            newstyle=True,
+            pgettext=lambda c, s: f"<em>[{c}] {s}</em>",
+            npgettext=lambda c, s, p, n: f"<em>[{c}] {s if n == 1 else p}</em>",
+        )
+
+        assert env.from_string(
+            "{% trans %}Hello {world} 100%{% endtrans %}"
+        ).render() == ("<em>Hello {world} 100%</em>")
+        assert (
+            env.from_string("{% trans name=user %}Hi {{ name }}{% endtrans %}").render(
+                user="<b>"
+            )
+            == "<em>Hi &lt;b&gt;</em>"
+        )
+        assert (
+            env.from_string(
+                "{% trans num=count %}{{ num }} apple{% pluralize %}"
+                "{{ num }} apples{% endtrans %}"
+            ).render(count=2)
+            == "<em>2 apples</em>"
+        )
+        assert (
+            env.from_string("{% trans 'fruit' %}Apple {tag}{% endtrans %}").render()
+            == "<em>[fruit] Apple {tag}</em>"
+        )
+        assert (
+            env.from_string(
+                "{% trans 'fruit' num=count %}{{ num }} apple{% pluralize %}"
+                "{{ num }} apples{% endtrans %}"
+            ).render(count=5)
+            == "<em>[fruit] 5 apples</em>"
+        )
+
+    def test_babel_extract_brace_format(self):
+        from jinja2.ext import babel_extract
+
+        source = BytesIO(
+            b"""
+            {% trans %}Hello {world} 100%{% endtrans %}
+            {% trans %}{{ name }} {lit} 100%{% endtrans %}
+            {% trans %}{{ users }} user{% pluralize %}{{ users }} users{% endtrans %}
+            """
+        )
+        assert list(
+            babel_extract(
+                source, ("gettext", "ngettext", "_"), [], {"brace_format": "true"}
+            )
+        ) == [
+            (2, "gettext", "Hello {world} 100%", []),
+            (3, "gettext", "{name} {{lit}} 100%", []),
+            (4, "ngettext", ("{users} user", "{users} users", None), []),
+        ]
+
+        source.seek(0)
+        assert list(
+            babel_extract(
+                source,
+                ("gettext", "ngettext", "_"),
+                [],
+                {"brace_format": "true", "newstyle_gettext": "true"},
+            )
+        ) == [
+            (2, "gettext", "Hello {{world}} 100%", []),
+            (3, "gettext", ("{name} {{lit}} 100%", None), []),
+            (4, "ngettext", ("{users} user", "{users} users", None, None), []),
+        ]
+
+    def test_babel_extract_preserves_custom_i18n_subclass(self):
+        from jinja2.ext import babel_extract
+        from jinja2.ext import InternationalizationExtension
+
+        class CustomI18n(InternationalizationExtension):
+            def _create_placeholder(self, name: str) -> str:
+                return f"<{name}>"
+
+        # Expose on this module so import_string can resolve it
+        globals()["_TestCustomI18n"] = CustomI18n
+        try:
+            source = BytesIO(b"{% trans %}Hello {{ name }}{% endtrans %}")
+            extracted = list(
+                babel_extract(
+                    source,
+                    ("gettext",),
+                    [],
+                    {"extensions": f"{__name__}._TestCustomI18n"},
+                )
+            )
+            assert extracted == [(1, "gettext", "Hello <name>", [])]
+        finally:
+            globals().pop("_TestCustomI18n", None)
+
+
 class TestAutoEscape:
     def test_scoped_setting(self):
         env = Environment(autoescape=True)

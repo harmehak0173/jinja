@@ -584,6 +584,14 @@ Example::
     :ref:`i18n-extension` will always unify linebreaks and surrounding
     whitespace as if the `trimmed` modifier was used.
 
+.. _ext-i18n-brace-format:
+
+``ext.i18n.brace_format``:
+    If this is set to `True`, ``{% trans %}`` blocks of the
+    :ref:`i18n-extension` and :ref:`newstyle-gettext` wrappers will use
+    :meth:`str.format` brace-style placeholders (``{name}``) instead of
+    ``%``-style placeholders (``%(name)s``).
+
 
 Utilities
 ---------

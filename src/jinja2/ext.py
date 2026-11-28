@@ -166,6 +166,12 @@ def _gettext_alias(
     return __context.call(__context.resolve("gettext"), *args, **kwargs)
 
 
+def _format_gettext(context: Context, rv: str, variables: dict[str, t.Any]) -> str:
+    if context.environment.policies["ext.i18n.brace_format"]:
+        return rv.format(**variables)
+    return rv % variables
+
+
 def _make_new_gettext(func: t.Callable[[str], str]) -> t.Callable[..., str]:
     @pass_context
     def gettext(__context: Context, __string: str, **variables: t.Any) -> str:
@@ -175,7 +181,7 @@ def _make_new_gettext(func: t.Callable[[str], str]) -> t.Callable[..., str]:
         # Always treat as a format string, even if there are no
         # variables. This makes translation strings more consistent
         # and predictable. This requires escaping
-        return rv % variables  # type: ignore
+        return _format_gettext(__context, rv, variables)  # type: ignore
 
     return gettext
 
@@ -194,7 +200,7 @@ def _make_new_ngettext(func: t.Callable[[str, str, int], str]) -> t.Callable[...
         if __context.eval_ctx.autoescape:
             rv = Markup(rv)
         # Always treat as a format string, see gettext comment above.
-        return rv % variables  # type: ignore
+        return _format_gettext(__context, rv, variables)  # type: ignore
 
     return ngettext
 
@@ -211,7 +217,7 @@ def _make_new_pgettext(func: t.Callable[[str, str], str]) -> t.Callable[..., str
             rv = Markup(rv)
 
         # Always treat as a format string, see gettext comment above.
-        return rv % variables  # type: ignore
+        return _format_gettext(__context, rv, variables)  # type: ignore
 
     return pgettext
 
@@ -236,7 +242,7 @@ def _make_new_npgettext(
             rv = Markup(rv)
 
         # Always treat as a format string, see gettext comment above.
-        return rv % variables  # type: ignore
+        return _format_gettext(__context, rv, variables)  # type: ignore
 
     return npgettext
 
@@ -457,6 +463,21 @@ class InternationalizationExtension(Extension):
     def _trim_whitespace(self, string: str, _ws_re: t.Pattern[str] = _ws_re) -> str:
         return _ws_re.sub(" ", string.strip())
 
+    def _escape_data(self, data: str) -> str:
+        if self.environment.policies["ext.i18n.brace_format"]:
+            return data.replace("{", "{{").replace("}", "}}")
+        return data.replace("%", "%%")
+
+    def _unescape_data(self, data: str) -> str:
+        if self.environment.policies["ext.i18n.brace_format"]:
+            return data.replace("{{", "{").replace("}}", "}")
+        return data.replace("%%", "%")
+
+    def _create_placeholder(self, name: str) -> str:
+        if self.environment.policies["ext.i18n.brace_format"]:
+            return f"{{{name}}}"
+        return f"%({name})s"
+
     def _parse_block(
         self, parser: "Parser", allow_pluralize: bool
     ) -> tuple[list[str], str]:
@@ -466,13 +487,13 @@ class InternationalizationExtension(Extension):
 
         while True:
             if parser.stream.current.type == "data":
-                buf.append(parser.stream.current.value.replace("%", "%%"))
+                buf.append(self._escape_data(parser.stream.current.value))
                 next(parser.stream)
             elif parser.stream.current.type == "variable_begin":
                 next(parser.stream)
                 name = parser.stream.expect("name").value
                 referenced.append(name)
-                buf.append(f"%({name})s")
+                buf.append(self._create_placeholder(name))
                 parser.stream.expect("variable_end")
             elif parser.stream.current.type == "block_begin":
                 next(parser.stream)
@@ -518,12 +539,12 @@ class InternationalizationExtension(Extension):
         newstyle = self.environment.newstyle_gettext  # type: ignore
         node: nodes.Expr
 
-        # no variables referenced?  no need to escape for old style
+        # no variables to format?  no need to escape for old style
         # gettext invocations only if there are vars.
-        if not vars_referenced and not newstyle:
-            singular = singular.replace("%%", "%")
+        if not variables and not newstyle:
+            singular = self._unescape_data(singular)
             if plural:
-                plural = plural.replace("%%", "%")
+                plural = self._unescape_data(plural)
 
         func_name = "gettext"
         func_args: list[nodes.Expr] = [nodes.Const(singular)]
@@ -555,15 +576,24 @@ class InternationalizationExtension(Extension):
             # environment with autoescaping turned on
             node = nodes.MarkSafeIfAutoescape(node)
             if variables:
-                node = nodes.Mod(
-                    node,
-                    nodes.Dict(
-                        [
-                            nodes.Pair(nodes.Const(key), value)
-                            for key, value in variables.items()
-                        ]
-                    ),
-                )
+                if self.environment.policies["ext.i18n.brace_format"]:
+                    node = nodes.Call(
+                        nodes.Getattr(node, "format", "load"),
+                        [],
+                        [nodes.Keyword(key, value) for key, value in variables.items()],
+                        None,
+                        None,
+                    )
+                else:
+                    node = nodes.Mod(
+                        node,
+                        nodes.Dict(
+                            [
+                                nodes.Pair(nodes.Const(key), value)
+                                for key, value in variables.items()
+                            ]
+                        ),
+                    )
         return nodes.Output([node])
 
 
@@ -792,7 +822,7 @@ def babel_extract(
 
         extensions[import_string(extension_name)] = None
 
-    if InternationalizationExtension not in extensions:
+    if not any(issubclass(ext, InternationalizationExtension) for ext in extensions):
         extensions[InternationalizationExtension] = None
 
     def getbool(options: t.Mapping[str, str], key: str, default: bool = False) -> bool:
@@ -819,6 +849,8 @@ def babel_extract(
 
     if getbool(options, "trimmed"):
         environment.policies["ext.i18n.trimmed"] = True
+    if getbool(options, "brace_format"):
+        environment.policies["ext.i18n.brace_format"] = True
     if getbool(options, "newstyle_gettext"):
         environment.newstyle_gettext = True  # type: ignore
 
