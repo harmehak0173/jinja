@@ -313,4 +313,6 @@ class FrameSymbolVisitor(NodeVisitor):
         """Stop visiting at blocks."""
 
     def visit_OverlayScope(self, node: nodes.OverlayScope, **kwargs: t.Any) -> None:
-        """Do not visit into overlay scopes."""
+        """Visit the context expression in the outer frame, but do not visit
+        into the overlay scope body."""
+        self.visit(node.context, **kwargs)

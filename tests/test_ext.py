@@ -5,6 +5,7 @@ import pytest
 
 from jinja2 import DictLoader
 from jinja2 import Environment
+from jinja2 import meta
 from jinja2 import nodes
 from jinja2 import pass_context
 from jinja2 import TemplateSyntaxError
@@ -736,3 +737,21 @@ class TestAutoEscape:
         """
         )
         assert tmpl.render(x=42, y=23) == "42|23|99|[1][2][3]|42"
+
+    def test_overlay_scope_context_symbol_tracking(self):
+        class ContextExtension(Extension):
+            tags = {"context"}
+
+            def parse(self, parser):
+                node = nodes.OverlayScope(lineno=next(parser.stream).lineno)
+                node.context = parser.parse_expression()
+                node.body = parser.parse_statements(
+                    ("name:endcontext",), drop_needle=True
+                )
+                return node
+
+        env = Environment(extensions=[ContextExtension])
+        source = "{%- context a -%}{{- x -}}{%- endcontext -%}"
+        assert "a" in meta.find_undeclared_variables(env.parse(source))
+        tmpl = env.from_string(source)
+        assert tmpl.render(a={"x": 5}) == "5"

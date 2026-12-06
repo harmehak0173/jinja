@@ -13,6 +13,9 @@ Unreleased
 -   Use modern packaging metadata with ``pyproject.toml`` instead of ``setup.cfg``.
     :pr:`1793`
 -   Use ``flit_core`` instead of ``setuptools`` as build backend.
+-   ``FrameSymbolVisitor.visit_OverlayScope`` visits ``OverlayScope.context``
+    in the outer frame so custom extensions using ``OverlayScope`` can
+    reference outer variables without prior template access. :issue:`2090`
 
 
 Version 3.1.6
