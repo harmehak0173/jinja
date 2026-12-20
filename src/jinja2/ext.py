@@ -731,11 +731,11 @@ class _CommentFinder:
             ):
                 if token_type in ("comment", "linecomment"):
                     try:
-                        prefix, comment = token_value.split(None, 1)
+                        prefix, _ = token_value.split(None, 1)
                     except ValueError:
                         continue
                     if prefix in self.comment_tags:
-                        return [comment.rstrip()]
+                        return [token_value.strip()]
             return []
         finally:
             self.offset = offset
@@ -756,6 +756,11 @@ def babel_extract(
     options: dict[str, t.Any],
 ) -> t.Iterator[tuple[int, str, str | None | tuple[str | None, ...], list[str]]]:
     """Babel extraction method for Jinja templates.
+
+    .. versionchanged:: 3.2
+       Translator comment tags are preserved in extracted comments so that
+       Babel's ``strip_comment_tags`` option controls whether they are
+       stripped.
 
     .. versionchanged:: 2.3
        Basic support for translation comments was added.  If `comment_tags`

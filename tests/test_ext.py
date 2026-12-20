@@ -450,10 +450,78 @@ class TestInternationalization:
         assert list(
             babel_extract(source, ("gettext", "ngettext", "_"), ["trans", ":"], {})
         ) == [
-            (3, "gettext", "Hello World", ["first"]),
-            (4, "gettext", "Hello World", ["second"]),
-            (6, "ngettext", ("%(users)s user", "%(users)s users", None), ["third"]),
+            (3, "gettext", "Hello World", ["trans first"]),
+            (4, "gettext", "Hello World", ["trans second"]),
+            (6, "ngettext", ("%(users)s user", "%(users)s users", None), [": third"]),
         ]
+
+    def test_comment_extract_preserves_tag_whitespace_and_linecomment(self):
+        from jinja2.ext import babel_extract
+
+        source = BytesIO(
+            b"""
+            {#   Translators:   indented note   #}
+            {{ _('first') }}
+            ## Translators: line comment note
+            {{ _('second') }}
+            {# Translators:
+               line 1
+               line 2 #}
+            {{ _('third') }}
+            {# Translators: #}
+            {{ _('fourth') }}
+            """
+        )
+        assert list(
+            babel_extract(
+                source,
+                ("_",),
+                ["Translators:"],
+                {"line_comment_prefix": "##"},
+            )
+        ) == [
+            (3, "_", "first", ["Translators:   indented note"]),
+            (5, "_", "second", ["Translators: line comment note"]),
+            (
+                9,
+                "_",
+                "third",
+                ["Translators:\n               line 1\n               line 2"],
+            ),
+            (11, "_", "fourth", []),
+        ]
+
+    @pytest.mark.parametrize(
+        ("strip_comment_tags", "expected"),
+        [
+            (False, ["Translators: Same note"]),
+            (True, ["Same note"]),
+        ],
+    )
+    def test_comment_extract_babel_strip_comment_tags(
+        self, strip_comment_tags, expected
+    ):
+        babel_extract_mod = pytest.importorskip("babel.messages.extract")
+        from jinja2.ext import babel_extract
+
+        python_source = BytesIO(b'# Translators: Same note\n_("Probe")\n')
+        jinja_source = BytesIO(b'{# Translators: Same note #}\n{{ _("Probe") }}\n')
+
+        [(_, _, python_comments, _)] = babel_extract_mod.extract(
+            "python",
+            python_source,
+            comment_tags=["Translators:"],
+            strip_comment_tags=strip_comment_tags,
+        )
+        [(_, _, jinja_comments, _)] = babel_extract_mod.extract(
+            babel_extract,
+            jinja_source,
+            comment_tags=["Translators:"],
+            strip_comment_tags=strip_comment_tags,
+        )
+
+        assert python_comments == expected
+        assert jinja_comments == expected
 
     def test_extract_context(self):
         from jinja2.ext import babel_extract
